@@ -5,10 +5,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.2.0 - 2026-12-15
 
 ### Added
 
+- **Thanks on posts, counted on the public profile** — every signed-in writer can thank a post from
+  its thread (`POST /post/<pk>/thank/`, `views.post_thank`): the `Thank` model (`0004_thank`) holds
+  one row per writer and post under a unique constraint, and a second POST takes the row back, so
+  the button reads `thank` / `unthank`. A guest sees the count but no form; a guest POST is sent to
+  login and a logged-in GET is a 405. The count shows on `/` and the thread, and `page` rides along
+  in a hidden field so a thank on page two of replies returns to page two. `/user/<username>/` prints
+  `N thanks received` — the total across that writer's posts — for every visitor, staff or not.
 - **Ten replies to a page** — every comment list is now a page of ten, oldest first: the thread at
   `/post/<pk>/` and the staff list at `/admin/board/comment/`. `Comment.PER_PAGE` holds the number and
   `Comment.Meta.ordering` is `('created_at', 'id')`, which is the one definition the thread, the staff

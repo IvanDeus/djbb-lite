@@ -11,6 +11,9 @@ nothing else.
 - **Posts** — title + body, newest first, on the index page.
 - **Comments** — threaded under each post, created by logged-in users, ten to a page with the oldest
   first.
+- **Thanks** — signed-in writers can thank or unthank any post once from its thread; the index and
+  thread show the count, and the public member page shows the total thanks that writer's posts have
+  received for everyone.
 - **Author-only editing** — you can edit or delete your own posts.
 - **Staff override** — staff users can edit or delete *anyone's* post.
 - **Django admin** — posts and comments are registered and manageable at `/admin/`. The comment list
@@ -123,6 +126,22 @@ itself only holds the avatar string; name and e-mail are methods reading through
 Django's own user admin is left alone: accounts, e-mail and passwords are still edited there, and
 this page exists only for looking. The one rank the board changes for itself is `is_staff`, and it
 does that from `/members/` rather than from `/admin/`.
+
+### Thanks on posts
+
+`Thank` is one writer's thanks on one post: a `post` and a `user` foreign key under a unique
+constraint on the pair, so a second row cannot exist. The button under every post on
+`/post/<pk>/` posts to `POST /post/<pk>/thank/` (`views.post_thank`) and toggles: the first POST creates
+the row and the next deletes it, so the button reads `thank` or `unthank`. A guest sees the count but
+no form; the view is behind `@login_required` and `@require_POST`, so a guest POST goes to the login
+page and a logged-in GET is a `405`.
+
+The count is visible on both the index and the thread, and `page` rides along in a hidden field so a
+thank clicked on page two of replies lands back on page two. `/user/<username>/` prints
+`N thanks received` — the sum of `Thank` rows across all posts written by that account — and it is
+public like the rest of the page: guests and logged-in readers see the same figure. The e-mail line
+is still the only staff-only part of the profile. Deleting a post or an account cascades its thanks
+away.
 
 ### Who is on the board
 
@@ -263,9 +282,9 @@ board, see [Deploying to Neon](#deploying-to-neon).
 
 ### Running the tests
 
-`board/tests.py` holds 79 cases over the board's own rules — avatars, posts and comments, signup and
-login, the profile page, password changes, the footer counts, the members list and the type switch on it,
-and the paged replies. They need a database: Django's runner creates a fresh one and applies every
+`board/tests.py` holds 88 cases over the board's own rules — avatars, posts and comments, thanks,
+signup and login, the profile page, password changes, the footer counts, the members list and the type
+switch on it, and the paged replies. They need a database: Django's runner creates a fresh one and applies every
 migration to it before the first test runs.
 
 This repo configures no such database, and there is no second connection string to configure — the
@@ -314,7 +333,8 @@ this instance somewhere reachable from the internet.
 | `GET/POST` | `/post/new/`             | `post_create`    | Login required                     |
 | `GET/POST` | `/post/<pk>/edit/`       | `post_update`    | Author or staff                    |
 | `GET/POST` | `/post/<pk>/delete/`     | `post_delete`    | Author or staff                    |
-| `GET`      | `/user/<username>/`      | `user_detail`    | Public; e-mail only for staff      |
+| `POST`     | `/post/<pk>/thank/`      | `post_thank`     | Login required; toggles one thank  |
+| `GET`      | `/user/<username>/`      | `user_detail`    | Public; e-mail only for staff; thanks total public |
 | `GET`      | `/members/`              | `member_list`    | Staff only; linked from the footer |
 | `POST`     | `/members/<pk>/role/`    | `member_role`    | Staff only; never the admin's own row |
 | `GET/POST` | `/login/`                | Django `LoginView` |                                   |
@@ -350,14 +370,14 @@ is clicking is a `403` too, because no path from this page may end the right to 
 ├── board/
 │   ├── avatars.py                    # presets, the upload shape, Pillow crop, disk writes
 │   ├── forms.py                      # PostForm, CommentForm, RegistrationForm, ProfileForm
-│   ├── models.py                     # Post, Comment, Profile
+│   ├── models.py                     # Post, Comment, Thank, Profile
 │   ├── signals.py                    # every new user gets a profile row
 │   ├── context_processors.py         # the footer's three counts, on every page
-│   ├── views.py                      # list, detail, member, members, role, create, update, delete, signup, profile
+│   ├── views.py                      # list, detail, thank, member, members, role, create, update, delete, signup, profile
 │   ├── admin.py                      # posts, comments, and read-only profiles
 │   ├── management/commands/seed_board.py
 │   ├── templatetags/avatars.py       # {{ stored_value|avatar_url }}
-│   ├── tests.py                      # the board's rules, end to end: avatars, posts, auth,
+│   ├── tests.py                      # the board's rules, end to end: avatars, posts, thanks, auth,
 │   │                                 #   profiles, passwords, the footer, the members list,
 │   │                                 #   the paged replies
 │   ├── static/avatars/               # four committed presets + uploads/ (gitignored)

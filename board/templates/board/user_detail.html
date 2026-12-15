@@ -5,6 +5,7 @@
 {% block content %}
   <h2>{{ person.username }}</h2>
   <p><img class="avatar-full" src="{{ person.profile.avatar_url }}" alt="{{ person.username }}&#39;s avatar" width="100" height="100"></p>
+  <p class="meta">{{ thanks_count }} thank{{ thanks_count|pluralize }} received</p>
   {% if show_email %}
     <p class="meta">{{ person.email }}</p>
   {% endif %}

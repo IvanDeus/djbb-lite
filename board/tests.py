@@ -13,7 +13,7 @@ from django.utils import timezone
 from PIL import Image
 
 from . import avatars
-from .models import Comment, Profile
+from .models import Comment, Profile, Thank
 
 REJECTED = avatars.AVATAR_REJECTED
 
@@ -816,3 +816,110 @@ class RenderedAvatarTests(TestCase):
         self.assertNotContains(response, 'checked')
         for preset in avatars.AVATAR_PRESETS:
             self.assertContains(response, f'src="/static/avatars/{preset}"')
+
+
+class ThanksTests(TestCase):
+    """Thanking a post: one row per writer and post, toggled from the thread, counted on the
+    public member page for everyone."""
+
+    def setUp(self):
+        super().setUp()
+        self.writer = User.objects.create_user(username='donne', password='zxc123')
+        self.reader = User.objects.create_user(username='herbert', password='zxc123')
+        self.post = self.writer.post_set.create(title='Holy Sonnets', body='Death, be not proud.')
+        self.url = reverse('post_detail', args=[self.post.pk])
+        self.thank_url = reverse('post_thank', args=[self.post.pk])
+        self.profile_url = reverse('user_detail', args=['donne'])
+
+    def test_a_guest_sees_the_count_but_no_thank_button(self):
+        response = self.client.get(self.url)
+
+        self.assertContains(response, '0 thanks')
+        self.assertNotContains(response, self.thank_url)
+        self.assertContains(self.client.get(self.profile_url), '0 thanks received')
+
+    def test_a_logged_in_writer_can_thank_and_unthank_a_post(self):
+        self.client.force_login(self.reader)
+
+        response = self.client.post(self.thank_url)
+
+        self.assertRedirects(response, self.url)
+        self.assertTrue(Thank.objects.filter(post=self.post, user=self.reader).exists())
+        page = self.client.get(self.url)
+        self.assertContains(page, '1 thank')
+        self.assertContains(page, f'action="{self.thank_url}"')
+        self.assertContains(page, '>unthank</button>')
+
+        response = self.client.post(self.thank_url)
+
+        self.assertRedirects(response, self.url)
+        self.assertFalse(Thank.objects.filter(post=self.post, user=self.reader).exists())
+        page = self.client.get(self.url)
+        self.assertContains(page, '0 thanks')
+        self.assertContains(page, '>thank</button>')
+
+    def test_each_writer_can_thank_a_post_only_once(self):
+        self.client.force_login(self.reader)
+        self.client.post(self.thank_url)
+        self.client.post(self.thank_url)
+        self.client.post(self.thank_url)
+
+        self.assertEqual(Thank.objects.filter(post=self.post, user=self.reader).count(), 1)
+
+    def test_the_public_profile_shows_total_thanks_received_across_posts(self):
+        other = self.writer.post_set.create(title='The Canonization', body='For whom have we loved?')
+        third = User.objects.create_user(username='marvell', password='zxc123')
+        Thank.objects.create(post=self.post, user=self.reader)
+        Thank.objects.create(post=other, user=self.reader)
+        Thank.objects.create(post=other, user=third)
+        # A thank on someone else's post does not count towards the writer's profile.
+        stranger = self.reader.post_set.create(title='To His Coy Mistress', body='Had we but world enough.')
+        Thank.objects.create(post=stranger, user=third)
+
+        response = self.client.get(self.profile_url)
+
+        self.assertContains(response, '3 thanks received')
+        self.client.force_login(third)
+        self.assertContains(self.client.get(self.profile_url), '3 thanks received')
+        self.assertContains(self.client.get(reverse('user_detail', args=['herbert'])), '1 thank received')
+
+    def test_a_guest_is_sent_to_login_and_writes_nothing(self):
+        response = self.client.post(self.thank_url)
+
+        self.assertRedirects(response, f'{reverse("login")}?next={self.thank_url}')
+        self.assertFalse(Thank.objects.exists())
+
+    def test_a_get_is_refused(self):
+        self.client.force_login(self.reader)
+
+        self.assertEqual(self.client.get(self.thank_url).status_code, 405)
+        self.assertFalse(Thank.objects.exists())
+
+    def test_the_page_number_rides_along_so_the_writer_returns_to_their_page(self):
+        self.client.force_login(self.reader)
+        for number in range(12):
+            self.post.comments.create(author=self.writer, body=f'reply {number:02d}')
+
+        response = self.client.post(self.thank_url, {'page': '2'})
+
+        self.assertEqual(response['Location'], f'{self.url}?page=2')
+        self.assertContains(self.client.get(f'{self.url}?page=2'), 'name="page" value="2"')
+
+    def test_deleting_a_post_or_writer_takes_its_thanks_with_it(self):
+        self.client.force_login(self.reader)
+        self.client.post(self.thank_url)
+        self.post.delete()
+        self.assertFalse(Thank.objects.exists())
+
+        second = self.reader.post_set.create(title='A Valediction', body='As virtuous men pass mildly away.')
+        Thank.objects.create(post=second, user=self.writer)
+        self.reader.delete()
+        self.assertFalse(Thank.objects.exists())
+
+    def test_the_index_counts_thanks_too(self):
+        Thank.objects.create(post=self.post, user=self.reader)
+
+        response = self.client.get(reverse('post_list'))
+
+        self.assertContains(response, '1 thank')
+        self.assertContains(response, 'Holy Sonnets')

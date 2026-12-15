@@ -27,6 +27,20 @@ class Comment(models.Model):
         ordering = ('created_at', 'id')
 
 
+class Thank(models.Model):
+    """One writer's thanks on one post. The unique pair is the rule: a writer can thank a post
+    once, and the toggle view takes the row back when the same writer clicks again."""
+
+    post = models.ForeignKey(Post, related_name='thanks', on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='thanks_given', on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('post', 'user'), name='unique_thank_per_user_post'),
+        ]
+
+
 class Profile(models.Model):
     """One row per user, holding the avatar the board renders. The post_save receiver creates it
     with the same rotation the migration backfilled, so an account never appears without a picture."""

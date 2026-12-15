@@ -1,4 +1,6 @@
 {
+  "name": "djbb-lite",
+  "version": "0.2.0",
   "scripts": {
     "build": "../venv/bin/python manage.py check",
     "start": "../venv/bin/python manage.py runserver 0.0.0.0:7111"

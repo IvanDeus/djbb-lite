@@ -14,6 +14,7 @@ urlpatterns = [
     path('post/new/', views.post_create, name='post_create'),
     path('post/<int:pk>/edit/', views.post_update, name='post_update'),
     path('post/<int:pk>/delete/', views.post_delete, name='post_delete'),
+    path('post/<int:pk>/thank/', views.post_thank, name='post_thank'),
     path('login/', auth_views.LoginView.as_view(template_name='registration/login.html'), name='login'),
     path('signup/', views.signup, name='signup'),
     path('profile/', views.profile, name='profile'),

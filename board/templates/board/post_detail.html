@@ -7,6 +7,16 @@
     <h2>{{ post.title }}</h2>
     <p class="meta"><a href="{% url 'user_detail' post.author.username %}"><img class="avatar" src="{{ post.author.profile.avatar_url }}" alt="" width="24" height="24">{{ post.author.username }}</a> &middot; {{ post.created_at|date:"Y-m-d H:i" }}</p>
     <p class="body">{{ post.body }}</p>
+    <div class="actions">
+      <span>{{ post.thanks_count }} thank{{ post.thanks_count|pluralize }}</span>
+      {% if user.is_authenticated %}
+        <form method="post" action="{% url 'post_thank' post.pk %}">
+          {% csrf_token %}
+          {% if comments.number > 1 %}<input type="hidden" name="page" value="{{ comments.number }}">{% endif %}
+          <button type="submit">{{ thanked|yesno:"unthank,thank" }}</button>
+        </form>
+      {% endif %}
+    </div>
     {% if can_manage %}
       <div class="actions">
         <a href="{% url 'post_update' post.pk %}">edit</a>

@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import DateTimeField, F, Max
+from django.db.models import Count, DateTimeField, F, Max
 from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 
 from . import avatars
 from .forms import CommentForm, PasswordChangeForm, PostForm, ProfileForm, RegistrationForm
-from .models import Comment, Post
+from .models import Comment, Post, Thank
 
 
 def _can_manage(user, post):
@@ -20,12 +20,21 @@ def _can_manage(user, post):
 
 
 def post_list(request):
-    posts = Post.objects.select_related('author__profile').order_by('-created_at')
+    posts = (
+        Post.objects.select_related('author__profile')
+        .annotate(thanks_count=Count('thanks'))
+        .order_by('-created_at')
+    )
     return render(request, 'board/post_list.html', {'posts': posts})
 
 
 def post_detail(request, pk):
-    post = Post.objects.select_related('author__profile').filter(pk=pk).first()
+    post = (
+        Post.objects.select_related('author__profile')
+        .annotate(thanks_count=Count('thanks'))
+        .filter(pk=pk)
+        .first()
+    )
     if post is None:
         # Answering it here rather than raising: with DEBUG on, Django replaces any handler404 with
         # its own technical page, so a raised 404 would show a stack trace instead of this.
@@ -51,6 +60,10 @@ def post_detail(request, pk):
     comments = Paginator(post.comments.select_related('author__profile'), Comment.PER_PAGE).get_page(
         request.GET.get('page')
     )
+    thanked = (
+        request.user.is_authenticated
+        and Thank.objects.filter(post=post, user=request.user).exists()
+    )
     return render(
         request,
         'board/post_detail.html',
@@ -59,18 +72,39 @@ def post_detail(request, pk):
             'comments': comments,
             'comment_form': form,
             'can_manage': _can_manage(request.user, post),
+            'thanked': thanked,
         },
     )
+
+
+@login_required
+@require_POST
+def post_thank(request, pk):
+    """Toggle the signed-in writer's thank on a post.
+
+    The POST twin of the button on the thread: a guest is sent to login by the decorator above,
+    and a logged-in GET is a 405 rather than a second way to write. `page` rides along in a hidden
+    field so the writer returns to the page of replies they were reading.
+    """
+    post = get_object_or_404(Post, pk=pk)
+    thank, created = Thank.objects.get_or_create(post=post, user=request.user)
+    if not created:
+        thank.delete()
+
+    thread = reverse('post_detail', args=[post.pk])
+    page = request.POST.get('page', '')
+    return redirect(f'{thread}?page={page}' if page.isdigit() and int(page) > 1 else thread)
 
 
 def user_detail(request, username):
     """One board member, at the size their picture was made for. Public, because the board shows
     these faces everywhere; the e-mail address is the one thing held back for staff."""
     person = get_object_or_404(User.objects.select_related('profile'), username=username)
+    thanks_count = Thank.objects.filter(post__author=person).count()
     return render(
         request,
         'board/user_detail.html',
-        {'person': person, 'show_email': request.user.is_staff},
+        {'person': person, 'show_email': request.user.is_staff, 'thanks_count': thanks_count},
     )
 
 
