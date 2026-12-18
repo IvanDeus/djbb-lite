@@ -4,10 +4,31 @@ from django.db import models
 from . import avatars
 
 
+class Section(models.Model):
+    """A collapsible group of posts on the index. Staff create and order them; a post without a
+    section is still shown, under Uncategorized, so deleting a section never deletes its posts."""
+
+    name = models.CharField(max_length=150)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ('position', 'id')
+
+    def __str__(self):
+        return self.name
+
+
 class Post(models.Model):
     title = models.CharField(max_length=200)
     body = models.TextField()
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    section = models.ForeignKey(
+        Section,
+        related_name='posts',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
 

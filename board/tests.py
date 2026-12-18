@@ -7,13 +7,14 @@ from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
 from . import avatars
-from .models import Comment, Profile, Thank
+from .models import Comment, Post, Profile, Section, Thank
 
 REJECTED = avatars.AVATAR_REJECTED
 
@@ -923,3 +924,185 @@ class ThanksTests(TestCase):
 
         self.assertContains(response, '1 thank')
         self.assertContains(response, 'Holy Sonnets')
+
+
+class SectionTests(TestCase):
+    """Collapsible post sections: staff create and order them, a post picks one, and the public
+    index prints every section in position order inside a native <details>."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin = User.objects.create_user(username='admin', password='zxc123', is_staff=True)
+        self.writer = User.objects.create_user(username='donne', password='zxc123')
+        self.client.force_login(self.admin)
+
+    def make_section(self, name, position=None):
+        if position is None:
+            position = (Section.objects.order_by('-position').values_list('position', flat=True).first() or 0) + 1
+        return Section.objects.create(name=name, position=position)
+
+    def test_a_guest_is_sent_to_login_and_a_writer_is_refused(self):
+        section = self.make_section('Guarded')
+
+        self.client.logout()
+        self.assertRedirects(
+            self.client.get(reverse('section_list')),
+            f'{reverse("login")}?next={reverse("section_list")}',
+        )
+        self.assertRedirects(
+            self.client.post(reverse('section_create'), {'name': 'Nope'}),
+            f'{reverse("login")}?next={reverse("section_create")}',
+        )
+
+        self.client.force_login(self.writer)
+        self.assertEqual(self.client.get(reverse('section_list')).status_code, 403)
+        self.assertEqual(self.client.post(reverse('section_create'), {'name': 'Nope'}).status_code, 403)
+        self.assertEqual(
+            self.client.post(reverse('section_update', args=[section.pk]), {'name': 'Hijacked'}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse('section_move', args=[section.pk]), {'direction': 'down'}).status_code,
+            403,
+        )
+        self.assertEqual(self.client.post(reverse('section_delete', args=[section.pk])).status_code, 403)
+        self.assertEqual(Section.objects.count(), 1)
+        self.assertEqual(Section.objects.get(pk=section.pk).name, 'Guarded')
+
+    def test_an_admin_can_create_a_section_and_the_name_is_capped_at_150_characters(self):
+        self.assertContains(self.client.get(reverse('section_list')), 'No sections yet.')
+
+        response = self.client.post(reverse('section_create'), {'name': 'Creative writing'})
+
+        self.assertRedirects(response, reverse('section_list'))
+        created = Section.objects.get(name='Creative writing')
+        self.assertEqual(created.position, 1)
+        self.assertContains(self.client.get(reverse('section_list')), 'Creative writing')
+
+        too_long = 'x' * 151
+        response = self.client.post(reverse('section_create'), {'name': too_long})
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(
+            response.context['form'], 'name', 'Ensure this value has at most 150 characters (it has 151).'
+        )
+        self.assertFalse(Section.objects.filter(name=too_long).exists())
+
+        longest = 'y' * 150
+        self.assertRedirects(self.client.post(reverse('section_create'), {'name': longest}), reverse('section_list'))
+        self.assertEqual(Section.objects.get(name=longest).position, 2)
+
+    def test_an_admin_can_rename_a_section_and_the_same_limit_applies(self):
+        section = self.make_section('Old name')
+
+        response = self.client.post(reverse('section_update', args=[section.pk]), {'name': 'New name'})
+
+        self.assertRedirects(response, reverse('section_list'))
+        section.refresh_from_db()
+        self.assertEqual(section.name, 'New name')
+
+        too_long = 'z' * 151
+        response = self.client.post(reverse('section_update', args=[section.pk]), {'name': too_long})
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(
+            response.context['form'], 'name', 'Ensure this value has at most 150 characters (it has 151).'
+        )
+        section.refresh_from_db()
+        self.assertEqual(section.name, 'New name')
+
+    def test_an_admin_can_sort_sections_up_and_down(self):
+        first = self.make_section('First')
+        second = self.make_section('Second')
+        third = self.make_section('Third')
+
+        def names():
+            return list(Section.objects.order_by('position', 'id').values_list('name', flat=True))
+
+        response = self.client.post(reverse('section_move', args=[third.pk]), {'direction': 'up'})
+        self.assertRedirects(response, reverse('section_list'))
+        self.assertEqual(names(), ['First', 'Third', 'Second'])
+        self.assertEqual(
+            list(Section.objects.order_by('position', 'id').values_list('position', flat=True)),
+            [1, 2, 3],
+        )
+
+        self.client.post(reverse('section_move', args=[first.pk]), {'direction': 'up'})
+        self.assertEqual(names(), ['First', 'Third', 'Second'])
+
+        self.client.post(reverse('section_move', args=[third.pk]), {'direction': 'down'})
+        self.assertEqual(names(), ['First', 'Second', 'Third'])
+
+        self.client.post(reverse('section_move', args=[third.pk]), {'direction': 'down'})
+        self.assertEqual(names(), ['First', 'Second', 'Third'])
+
+        self.assertEqual(self.client.get(reverse('section_move', args=[second.pk])).status_code, 405)
+
+    def test_deleting_a_section_keeps_its_posts_uncategorized(self):
+        section = self.make_section('Temporary')
+        post = self.writer.post_set.create(title='Survivor', body='Still here.', section=section)
+
+        response = self.client.post(reverse('section_delete', args=[section.pk]))
+
+        self.assertRedirects(response, reverse('section_list'))
+        self.assertFalse(Section.objects.filter(pk=section.pk).exists())
+        post.refresh_from_db()
+        self.assertIsNone(post.section_id)
+        self.assertContains(self.client.get(reverse('post_list')), 'Survivor')
+
+    def test_the_index_renders_posts_in_collapsible_sections_in_order(self):
+        literature = self.make_section('Literature reviews')
+        other = self.make_section('Other stuff')
+        self.writer.post_set.create(title='Review of Donne', body='A close reading.', section=literature)
+        self.writer.post_set.create(title='Loose note', body='No section.')
+
+        response = self.client.get(reverse('post_list'))
+        html = response.content.decode()
+
+        self.assertContains(response, f'<details class="post-section" data-section-id="{literature.pk}" open>')
+        self.assertContains(response, '<summary>')
+        self.assertContains(response, 'Literature reviews')
+        self.assertContains(response, 'Other stuff')
+        self.assertContains(response, '1 post')
+        self.assertContains(response, 'No posts in this section yet.')
+        self.assertContains(response, 'Uncategorized')
+        self.assertContains(response, 'data-section-toggle="close"')
+        self.assertContains(response, 'localStorage')
+        self.assertLess(html.index('Review of Donne'), html.index(f'data-section-id="{other.pk}"'))
+        self.assertLess(html.index(f'data-section-id="{other.pk}"'), html.index('Uncategorized'))
+        self.assertLess(html.index('Uncategorized'), html.index('Loose note'))
+
+    def test_a_post_can_be_created_in_a_section_and_edited_out_of_it(self):
+        section = self.make_section('Creative writing')
+        self.client.force_login(self.writer)
+
+        response = self.client.get(reverse('post_create'))
+        self.assertContains(response, 'name="section"')
+        self.assertContains(response, f'<option value="{section.pk}">{section.name}</option>')
+
+        response = self.client.post(
+            reverse('post_create'),
+            {'title': 'Filed under craft', 'body': 'A body.', 'section': section.pk},
+        )
+        post = Post.objects.get(title='Filed under craft')
+        self.assertRedirects(response, reverse('post_detail', args=[post.pk]))
+        self.assertEqual(post.section_id, section.pk)
+
+        response = self.client.get(reverse('post_update', args=[post.pk]))
+        self.assertContains(response, f'<option value="{section.pk}" selected>{section.name}</option>')
+
+        response = self.client.post(
+            reverse('post_update', args=[post.pk]),
+            {'title': 'Filed under craft', 'body': 'A body.', 'section': ''},
+        )
+        self.assertRedirects(response, reverse('post_detail', args=[post.pk]))
+        post.refresh_from_db()
+        self.assertIsNone(post.section_id)
+
+    def test_seed_board_creates_the_two_example_sections_in_order_and_files_the_posts(self):
+        call_command('seed_board', verbosity=0, stdout=io.StringIO())
+
+        sections = list(Section.objects.order_by('position', 'id'))
+        self.assertEqual([section.name for section in sections], ['Literature reviews', 'Other stuff'])
+        self.assertEqual([section.position for section in sections], [1, 2])
+        self.assertEqual(Post.objects.filter(section=sections[0]).count(), 10)
+        self.assertEqual(Post.objects.filter(section=sections[1]).count(), 10)
+        self.assertFalse(Post.objects.filter(section__isnull=True).exists())

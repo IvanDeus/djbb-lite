@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, DateTimeField, F, Max
 from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -11,21 +12,43 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from . import avatars
-from .forms import CommentForm, PasswordChangeForm, PostForm, ProfileForm, RegistrationForm
-from .models import Comment, Post, Thank
+from .forms import CommentForm, PasswordChangeForm, PostForm, ProfileForm, RegistrationForm, SectionForm
+from .models import Comment, Post, Section, Thank
 
 
 def _can_manage(user, post):
     return user.is_staff or post.author_id == user.pk
 
 
+def _require_staff(user):
+    if not user.is_staff:
+        raise PermissionDenied
+
+
 def post_list(request):
-    posts = (
+    posts = list(
         Post.objects.select_related('author__profile')
         .annotate(thanks_count=Count('thanks'))
         .order_by('-created_at')
     )
-    return render(request, 'board/post_list.html', {'posts': posts})
+    sections = list(Section.objects.order_by('position', 'id'))
+    section_groups = [
+        {
+            'section': section,
+            'posts': [post for post in posts if post.section_id == section.pk],
+        }
+        for section in sections
+    ]
+    unsectioned = [post for post in posts if post.section_id is None]
+    return render(
+        request,
+        'board/post_list.html',
+        {
+            'posts': posts,
+            'section_groups': section_groups,
+            'unsectioned': unsectioned,
+        },
+    )
 
 
 def post_detail(request, pk):
@@ -117,8 +140,7 @@ def member_list(request):
     logged in. Someone who never wrote is placed by the day they joined, so the ordering has no
     hole in it.
     """
-    if not request.user.is_staff:
-        raise PermissionDenied
+    _require_staff(request.user)
 
     people = (
         User.objects.select_related('profile')
@@ -149,8 +171,7 @@ def member_role(request, pk):
     `login_required` sits outermost so a guest is asked to log in whichever verb they used;
     `require_POST` beneath it makes a logged-in GET a 405 rather than a second way to write.
     """
-    if not request.user.is_staff:
-        raise PermissionDenied
+    _require_staff(request.user)
 
     person = get_object_or_404(User, pk=pk)
 
@@ -167,6 +188,83 @@ def member_role(request, pk):
     messages.success(request, f'{person.username} is now {role}.')
 
     return redirect('member_list')
+
+
+@login_required
+def section_list(request):
+    """The staff manager for the collapsible sections on the public index.
+
+    A guest is sent to login by `login_required`; a signed-in writer who is not staff gets a 403,
+    the same split `/members/` makes.
+    """
+    _require_staff(request.user)
+    sections = list(
+        Section.objects.annotate(post_count=Count('posts')).order_by('position', 'id')
+    )
+    return render(request, 'board/section_list.html', {'sections': sections})
+
+
+@login_required
+def section_create(request):
+    _require_staff(request.user)
+    form = SectionForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        section = form.save(commit=False)
+        current_max = Section.objects.aggregate(max_position=Max('position'))['max_position'] or 0
+        section.position = current_max + 1
+        section.save()
+        messages.success(request, f'Section "{section.name}" created.')
+        return redirect('section_list')
+    return render(request, 'board/section_form.html', {'form': form, 'editing': False})
+
+
+@login_required
+def section_update(request, pk):
+    _require_staff(request.user)
+    section = get_object_or_404(Section, pk=pk)
+    form = SectionForm(request.POST or None, instance=section)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, f'Section "{section.name}" renamed.')
+        return redirect('section_list')
+    return render(request, 'board/section_form.html', {'form': form, 'editing': True})
+
+
+@login_required
+@require_POST
+def section_move(request, pk):
+    """Move one section one step up or down, rewriting the packed positions afterwards.
+
+    Swapping whole rows instead of editing `position` directly keeps the order stable even when an
+    older row arrived with duplicate positions: every move first reads the deterministic order and
+    then numbers it 1..n.
+    """
+    _require_staff(request.user)
+    section = get_object_or_404(Section, pk=pk)
+    direction = request.POST.get('direction')
+
+    if direction in ('up', 'down'):
+        with transaction.atomic():
+            sections = list(Section.objects.select_for_update().order_by('position', 'id'))
+            current = next(index for index, item in enumerate(sections) if item.pk == section.pk)
+            target = current - 1 if direction == 'up' else current + 1
+            if 0 <= target < len(sections):
+                sections[current], sections[target] = sections[target], sections[current]
+                for position, item in enumerate(sections, start=1):
+                    Section.objects.filter(pk=item.pk).update(position=position)
+
+    return redirect('section_list')
+
+
+@login_required
+@require_POST
+def section_delete(request, pk):
+    _require_staff(request.user)
+    section = get_object_or_404(Section, pk=pk)
+    name = section.name
+    section.delete()
+    messages.success(request, f'Section "{name}" deleted; its posts are now uncategorized.')
+    return redirect('section_list')
 
 
 @login_required

@@ -5,6 +5,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0 - 2026-12-18
+
+### Added
+
+- **Collapsible post sections** — `Section` (`board/migrations/0005_section.py`) stores a `name`
+  capped at 150 characters and a `position`, ordered by `('position', 'id')`; `Post.section` is a
+  nullable foreign key with `on_delete=SET_NULL`, so deleting a section keeps its posts on the board
+  under `Uncategorized`. The index groups posts under native `<details class="post-section">`
+  elements in section order, newest first inside each group, with a post count and texts for an empty
+  section; Expand all / Collapse all buttons sit above the list and the open/closed state is kept per
+  section id in `localStorage` (`djbb.sections.collapsed`) while the native element still works
+  without JavaScript. Staff manage sections at `/sections/` — `section_list`, `section_create`,
+  `section_update`, `section_move` and `section_delete` — behind the same split as `/members/` (guest
+  to login, signed-in non-staff `403`), and the header shows the link only for staff. A move locks the
+  ordered rows in a transaction, swaps one neighbour and rewrites positions to `1..n`. `SectionAdmin`
+  also registers sections in `/admin/` with inline `position` editing and a post count. `PostForm`
+  offers an optional `Section` picker so any signed-in writer can file their own post, while only
+  staff can create, rename, reorder or delete sections; `PostAdmin` shows the section too.
+  `seed_board` creates `Literature reviews` first and `Other stuff` second and files ten of the twenty
+  seeded posts under each.
+- **Section rules in the test suite** — eight new cases in `board/tests.py` (`SectionTests`) cover the
+  guest redirect and non-staff `403`, create and rename with the 150-character cap, moving up and
+  down with end no-ops, deleting without losing posts, the collapsible index markup and ordering,
+  assigning and clearing a section through the post form, and the seeder's two sections; the suite is
+  now 96 cases.
+
 ## 0.2.0 - 2026-12-15
 
 ### Added

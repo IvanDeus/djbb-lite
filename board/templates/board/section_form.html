@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if editing %}Edit section{% else %}New section{% endif %}{% endblock %}
+
+{% block content %}
+  <h2>{% if editing %}Edit section{% else %}New section{% endif %}</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">{% if editing %}Save{% else %}Create{% endif %}</button>
+  </form>
+  <p><a href="{% url 'section_list' %}">back to sections</a></p>
+{% endblock %}

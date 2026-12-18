@@ -6,11 +6,15 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from board.models import Comment, Post
+from board.models import Comment, Post, Section
 
 METAPHYSICAL = 'Metaphysical conceit'
 CAVALIER = 'Cavalier and Royalist'
 SACRED = 'Epic and sacred verse'
+
+# The two example sections seeded in this order; the first half of POEMS goes into the first and
+# the second half into the second.
+SECTIONS = ('Literature reviews', 'Other stuff')
 
 ACCOUNTS = (
     ('admin', 'pass123', 'male-b1.png', True),
@@ -122,12 +126,27 @@ class Command(BaseCommand):
             writers.append(user)
             self.stdout.write(f'{"created" if created else "kept"}: {username} ({preset})')
 
-        existing = set(Post.objects.values_list('title', flat=True))
+        sections = []
+        for position, name in enumerate(SECTIONS, start=1):
+            section, created = Section.objects.get_or_create(name=name, defaults={'position': position})
+            sections.append(section)
+            self.stdout.write(f'{"created" if created else "kept"}: section "{name}"')
+
+        existing_posts = {
+            post.title: post
+            for post in Post.objects.filter(title__in=[title for _, title, _ in POEMS])
+        }
+        split = len(POEMS) // 2
         for number, (theme, title, body) in enumerate(POEMS):
-            if title in existing:
+            section = sections[0] if number < split else sections[1]
+            existing_post = existing_posts.get(title)
+            if existing_post is not None:
+                if existing_post.section_id is None:
+                    existing_post.section = section
+                    existing_post.save(update_fields=['section'])
                 continue
             author = writers[number % len(writers)]
-            post = Post.objects.create(title=title, body=f'Theme: {theme}\n\n{body}', author=author)
+            post = Post.objects.create(title=title, body=f'Theme: {theme}\n\n{body}', author=author, section=section)
             Post.objects.filter(pk=post.pk).update(created_at=now - timedelta(days=len(POEMS) - number, hours=number % 6))
             self.stdout.write(f'posted: {title} by {author.username} [{theme}]')
 

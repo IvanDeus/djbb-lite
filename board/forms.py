@@ -3,7 +3,7 @@ from django.contrib.auth.forms import PasswordChangeForm as AuthPasswordChangeFo
 from django.contrib.auth.models import User
 
 from . import avatars
-from .models import Comment, Post
+from .models import Comment, Post, Section
 
 
 def avatar_preset_field(required):
@@ -46,10 +46,30 @@ class AvatarFileField(forms.FileField):
 class PostForm(forms.ModelForm):
     class Meta:
         model = Post
-        fields = ['title', 'body']
+        fields = ['title', 'body', 'section']
         widgets = {
             'title': forms.TextInput(attrs={'class': 'field', 'placeholder': 'Title'}),
             'body': forms.Textarea(attrs={'class': 'field', 'rows': 8, 'placeholder': 'What is on the board?'}),
+            'section': forms.Select(attrs={'class': 'field'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['section'].queryset = Section.objects.order_by('position', 'id')
+        self.fields['section'].required = False
+        self.fields['section'].empty_label = 'No section'
+
+
+class SectionForm(forms.ModelForm):
+    class Meta:
+        model = Section
+        fields = ['name']
+        widgets = {
+            'name': forms.TextInput(attrs={
+                'class': 'field',
+                'maxlength': 150,
+                'placeholder': 'Section name',
+            }),
         }
 
 

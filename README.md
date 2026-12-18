@@ -14,6 +14,11 @@ nothing else.
 - **Thanks** — signed-in writers can thank or unthank any post once from its thread; the index and
   thread show the count, and the public member page shows the total thanks that writer's posts have
   received for everyone.
+- **Collapsible sections** — the index groups posts into native `<details>` sections with Expand
+  all / Collapse all buttons and remembers each section's open state in `localStorage`. Staff
+  create, rename, reorder and delete sections at `/sections/` (also registered in `/admin/`), names
+  capped at 150 characters; a post picks its section in the post form, unsectioned posts show under
+  Uncategorized, and deleting a section keeps its posts.
 - **Author-only editing** — you can edit or delete your own posts.
 - **Staff override** — staff users can edit or delete *anyone's* post.
 - **Django admin** — posts and comments are registered and manageable at `/admin/`. The comment list
@@ -143,6 +148,30 @@ public like the rest of the page: guests and logged-in readers see the same figu
 is still the only staff-only part of the profile. Deleting a post or an account cascades its thanks
 away.
 
+### Sections on the index
+
+`Section` holds a `name` (150 characters at most) and a `position`, and `Post.section` is a nullable
+foreign key with `on_delete=SET_NULL`. `/` renders one `<details class="post-section">` per section
+in `(position, id)` order, with the newest posts first inside each and any posts without a section
+under `Uncategorized` at the end. The summary carries the section name and post count, and the two
+buttons above the list open or close every section at once. With JavaScript off the native `<details>`
+still opens and closes one section; with it on, the state is stored per section id under
+`djbb.sections.collapsed` in `localStorage` so a reload keeps the reader's choices.
+
+Only staff reach `/sections/` (`section_list`) and its actions: create (`GET/POST /sections/new/`),
+rename (`GET/POST /sections/<pk>/edit/`), move one step up or down (`POST /sections/<pk>/move/`), and
+delete (`POST /sections/<pk>/delete/`). A guest is sent to `/login/?next=...` and a signed-in writer
+who is not staff gets `403`, using the same split as `/members/`. Moving locks the ordered section
+rows inside a transaction, swaps neighbours, and rewrites every position as `1..n`, so duplicate or
+gapped positions cannot accumulate. `SectionAdmin` in the Django admin lists `position` inline for
+editing and annotates the post count; `PostAdmin` shows the section and links it through a select.
+`PostForm` offers the sections in order with an empty `No section` choice, so any signed-in writer
+can file their own post without gaining the right to alter the sections themselves. Deleting a
+section nulls `section_id` on its posts; none of them are deleted.
+
+`seed_board` creates `Literature reviews` first and `Other stuff` second and files ten of the twenty
+seeded posts under each.
+
 ### Who is on the board
 
 `/members/` is the roll-call — one row per writer, holding their face, their name, whether they are
@@ -250,7 +279,7 @@ Every page closes with a small bordered panel above the credit line: `5 users ·
 three figures are members, replies, and topics.
 
 `board/context_processors.py:board_stats` supplies them, registered under
-`TEMPLATES → OPTIONS → context_processors`. That is how all eight board views and the login page get
+`TEMPLATES → OPTIONS → context_processors`. That is how every board view and the login page get
 the same footer without each of them passing three counts, and without the next view added forgetting
 to. They are counted on every request rather than cached: three indexed `COUNT`s over tables this
 small are cheaper than a cache that can report a member who has since left.
@@ -266,6 +295,7 @@ cp .env.example .env.local   # then set SECRET_KEY, and DATABASE_URL to a Postgr
 python manage.py migrate
 
 # the two documented accounts, plus two more writers and twenty notes on 17th-century poetry
+# split evenly between the two seeded sections, Literature reviews and Other stuff
 python manage.py seed_board
 
 python manage.py runserver 0.0.0.0:7111
@@ -277,15 +307,15 @@ board, see [Deploying to Neon](#deploying-to-neon).
 
 > `seed_board` sets passwords directly, so Django's built-in validators never see them. The plain
 > `manage.py createsuperuser` wizard would reject these passwords as too short and too common —
-> that is expected, not a bug in the project. Running it again is a no-op: existing accounts and
-> post titles are kept.
+> that is expected, not a bug in the project. Running it again is a no-op: existing accounts, post
+> titles and sections are kept.
 
 ### Running the tests
 
-`board/tests.py` holds 88 cases over the board's own rules — avatars, posts and comments, thanks,
-signup and login, the profile page, password changes, the footer counts, the members list and the type
-switch on it, and the paged replies. They need a database: Django's runner creates a fresh one and applies every
-migration to it before the first test runs.
+`board/tests.py` holds 96 cases over the board's own rules — avatars, posts and comments, thanks,
+sections, signup and login, the profile page, password changes, the footer counts, the members list
+and the type switch on it, and the paged replies. They need a database: Django's runner creates a
+fresh one and applies every migration to it before the first test runs.
 
 This repo configures no such database, and there is no second connection string to configure — the
 runner takes host, port and role from the very `DATABASE_URL` the app itself uses. So the suite runs
@@ -321,8 +351,9 @@ print(get_runner(settings)(verbosity=0).build_suite().countTestCases())"
 
 Each of the four writes five posts, one theme at a time — Metaphysical conceit, Cavalier and
 Royalist, Epic and sacred verse — and leaves replies on each other's threads, so every page has
-avatars to look at. These are seeded for manual testing only. They are weak by design — do not run
-this instance somewhere reachable from the internet.
+avatars to look at. The posts are split evenly between the two example sections, `Literature reviews`
+first and `Other stuff` second. These are seeded for manual testing only. They are weak by design —
+do not run this instance somewhere reachable from the internet.
 
 ## Routes
 
@@ -337,6 +368,11 @@ this instance somewhere reachable from the internet.
 | `GET`      | `/user/<username>/`      | `user_detail`    | Public; e-mail only for staff; thanks total public |
 | `GET`      | `/members/`              | `member_list`    | Staff only; linked from the footer |
 | `POST`     | `/members/<pk>/role/`    | `member_role`    | Staff only; never the admin's own row |
+| `GET`      | `/sections/`             | `section_list`   | Staff only; section manager        |
+| `GET/POST` | `/sections/new/`         | `section_create` | Staff only; name max 150 chars     |
+| `GET/POST` | `/sections/<pk>/edit/`   | `section_update` | Staff only; rename                 |
+| `POST`     | `/sections/<pk>/move/`   | `section_move`   | Staff only; swap up or down        |
+| `POST`     | `/sections/<pk>/delete/` | `section_delete` | Staff only; posts become uncategorized |
 | `GET/POST` | `/login/`                | Django `LoginView` |                                   |
 | `GET/POST` | `/signup/`               | `signup`         | New user registration              |
 | `GET/POST` | `/profile/`              | `profile`        | Login required; avatar and password |
@@ -363,28 +399,35 @@ figure that links there is rendered as a link for staff alone. The `POST /member
 switches a type takes that third rule whole and adds one refusal of its own — the pk of the admin who
 is clicking is a `403` too, because no path from this page may end the right to use it.
 
+Sections repeat that staff rule: `/sections/` and its create, edit, move and delete views refuse a
+guest with a login redirect and a signed-in non-staff writer with `403`, and the header prints the
+`sections` link only for staff. Any signed-in writer may choose a section for their own post from the
+post form, but only staff may create, rename, reorder or delete sections. Django admin registers
+`Section` too, behind Django's own model permissions.
+
 ## Project layout
 
 ```
 .
 ├── board/
 │   ├── avatars.py                    # presets, the upload shape, Pillow crop, disk writes
-│   ├── forms.py                      # PostForm, CommentForm, RegistrationForm, ProfileForm
-│   ├── models.py                     # Post, Comment, Thank, Profile
+│   ├── forms.py                      # PostForm, SectionForm, CommentForm, RegistrationForm, ProfileForm
+│   ├── models.py                     # Section, Post, Comment, Thank, Profile
 │   ├── signals.py                    # every new user gets a profile row
 │   ├── context_processors.py         # the footer's three counts, on every page
-│   ├── views.py                      # list, detail, thank, member, members, role, create, update, delete, signup, profile
-│   ├── admin.py                      # posts, comments, and read-only profiles
+│   ├── views.py                      # list, detail, thank, section, member, members, role, create, update, delete, signup, profile
+│   ├── admin.py                      # posts, sections, comments, and read-only profiles
 │   ├── management/commands/seed_board.py
 │   ├── templatetags/avatars.py       # {{ stored_value|avatar_url }}
-│   ├── tests.py                      # the board's rules, end to end: avatars, posts, thanks, auth,
-│   │                                 #   profiles, passwords, the footer, the members list,
+│   ├── tests.py                      # the board's rules, end to end: avatars, posts, thanks, sections,
+│   │                                 #   auth, profiles, passwords, the footer, the members list,
 │   │                                 #   the paged replies
 │   ├── static/avatars/               # four committed presets + uploads/ (gitignored)
 │   └── templates/
 │       ├── base.html                 # header, nav, footer, inline CSS
 │       ├── board/                    # post_list, post_detail, post_form, post_confirm_delete,
-│       │                             #   post_missing, profile, user_detail, member_list
+│       │                             #   post_missing, section_list, section_form, profile,
+│       │                             #   user_detail, member_list, _post_summary.html
 │       ├── partials/                 # avatar_picker.html, stats.html
 │       └── registration/             # login.html, signup.html
 ├── config/
@@ -398,9 +441,10 @@ is clicking is a `403` too, because no path from this page may end the right to 
 There is one database engine: `DATABASE_URL` names the PostgreSQL database the board runs on, and the
 settings import fails rather than guessing at another.
 
-`Post` and `Comment` are three fields plus a timestamp; `Comment` has a `related_name='comments'` so
-templates iterate `post.comments.all` directly, a `Meta.ordering` of `('created_at', 'id')` so every list
-of them runs oldest first, and a `PER_PAGE` of 10 that is the size those lists are cut at. `Profile` is
+`Post` and `Comment` are three fields plus a timestamp (and `Post` gains an optional `section` foreign
+key); `Comment` has a `related_name='comments'` so templates iterate `post.comments.all` directly, a
+`Meta.ordering` of `('created_at', 'id')` so every list of them runs oldest first, and a `PER_PAGE` of
+10 that is the size those lists are cut at. `Section` is ordered by `('position', 'id')`. `Profile` is
 the one-to-one that holds the avatar, because Django's `auth.User` cannot take a column without swapping
 `AUTH_USER_MODEL`.
 
@@ -541,7 +585,7 @@ with connection.cursor() as c:
 ### 4. Put data in it
 
 ```bash
-python manage.py seed_board    # four writers, twenty posts, eight replies — testing only
+python manage.py seed_board    # four writers, two sections, twenty posts, eight replies — testing only
 python manage.py createsuperuser
 ```
 
@@ -558,7 +602,7 @@ never see them; delete those four accounts before the board is reachable from an
   the direct one.
 - `neon diff <branch>` shows the schema gap between two branches before you trust a test branch to
   represent production.
-- Roll-forward only. `board/0001_initial`, `board/0002_profile` and the stock
+- Roll-forward only. `board/migrations/0001_initial` through `0005_section` and the stock
   auth/sessions/admin migrations are the whole schema, and a fresh empty branch migrates cleanly
   in one step.
 - With the `config/settings_prod.py` overlay, add `--settings=config.settings_prod` to `migrate`,

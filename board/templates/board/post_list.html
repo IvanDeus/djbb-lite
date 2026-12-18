@@ -1,13 +1,89 @@
 {% extends 'base.html' %}
 
 {% block content %}
-  {% for post in posts %}
-    <article class="post">
-      <h2><a href="{% url 'post_detail' post.pk %}">{{ post.title }}</a></h2>
-      <p class="meta"><a href="{% url 'user_detail' post.author.username %}"><img class="avatar" src="{{ post.author.profile.avatar_url }}" alt="" width="24" height="24">{{ post.author.username }}</a> &middot; {{ post.created_at|date:"Y-m-d H:i" }} &middot; {{ post.comments.count }} comment{{ post.comments.count|pluralize }} &middot; {{ post.thanks_count }} thank{{ post.thanks_count|pluralize }}</p>
-      <p class="body">{{ post.body|truncatechars:240 }}</p>
-    </article>
-  {% empty %}
+  {% if section_groups or unsectioned %}
+    <div class="section-tools">
+      <button type="button" data-section-toggle="open">Expand all</button>
+      <button type="button" data-section-toggle="close">Collapse all</button>
+    </div>
+    {% for group in section_groups %}
+      <details class="post-section" data-section-id="{{ group.section.pk }}" open>
+        <summary>
+          <span class="section-name">{{ group.section.name }}</span>
+          <span class="section-count">{{ group.posts|length }} post{{ group.posts|length|pluralize }}</span>
+        </summary>
+        <div class="section-posts">
+          {% for post in group.posts %}
+            {% include 'board/_post_summary.html' %}
+          {% empty %}
+            <p class="section-empty">No posts in this section yet.</p>
+          {% endfor %}
+        </div>
+      </details>
+    {% endfor %}
+    {% if unsectioned %}
+      <details class="post-section" data-section-id="uncategorized" open>
+        <summary>
+          <span class="section-name">Uncategorized</span>
+          <span class="section-count">{{ unsectioned|length }} post{{ unsectioned|length|pluralize }}</span>
+        </summary>
+        <div class="section-posts">
+          {% for post in unsectioned %}
+            {% include 'board/_post_summary.html' %}
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+  {% else %}
     <p>Nothing on the board yet. <a href="{% url 'post_create' %}">Post something</a>.</p>
-  {% endfor %}
+  {% endif %}
+
+  <script>
+    (() => {
+      const storageKey = 'djbb.sections.collapsed';
+      const sections = Array.from(document.querySelectorAll('details.post-section'));
+      if (!sections.length) return;
+
+      const readState = () => {
+        try {
+          const raw = window.localStorage.getItem(storageKey);
+          const parsed = raw ? JSON.parse(raw) : {};
+          return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (error) {
+          return {};
+        }
+      };
+      const saveState = (state) => {
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(state));
+        } catch (error) {
+          /* private mode or storage disabled: native <details> still collapses */
+        }
+      };
+
+      const saved = readState();
+      sections.forEach((section) => {
+        const id = section.dataset.sectionId;
+        if (Object.prototype.hasOwnProperty.call(saved, id)) {
+          section.open = !saved[id];
+        }
+      });
+      sections.forEach((section) => {
+        section.addEventListener('toggle', () => {
+          const state = readState();
+          state[section.dataset.sectionId] = !section.open;
+          saveState(state);
+        });
+      });
+      document.querySelectorAll('[data-section-toggle]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const shouldOpen = button.dataset.sectionToggle === 'open';
+          sections.forEach((section) => { section.open = shouldOpen; });
+          const state = readState();
+          sections.forEach((section) => { state[section.dataset.sectionId] = !shouldOpen; });
+          saveState(state);
+        });
+      });
+    })();
+  </script>
 {% endblock %}

@@ -1,7 +1,8 @@
 from django.contrib import admin
+from django.db.models import Count
 from django.utils.html import format_html
 
-from .models import Comment, Post, Profile
+from .models import Comment, Post, Profile, Section
 
 
 def author_with_avatar(obj):
@@ -28,9 +29,28 @@ class CommentInline(admin.TabularInline):
 
 @admin.register(Post)
 class PostAdmin(admin.ModelAdmin):
-    list_display = ('title', author_with_avatar, 'created_at')
-    list_select_related = ('author__profile',)
+    list_display = ('title', author_with_avatar, 'section', 'created_at')
+    list_select_related = ('author__profile', 'section')
     inlines = [CommentInline]
+
+
+@admin.register(Section)
+class SectionAdmin(admin.ModelAdmin):
+    """Sections are editable here too, with `position` inline in the list so staff can sort them
+    without opening each row. The board's own `/sections/` page is the friendlier copy."""
+
+    list_display = ('name', 'position', 'post_count')
+    list_editable = ('position',)
+    list_per_page = 50
+    ordering = ('position', 'id')
+    search_fields = ('name',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(posts_total=Count('posts'))
+
+    @admin.display(description='posts', ordering='posts_total')
+    def post_count(self, obj):
+        return obj.posts_total
 
 
 @admin.register(Comment)

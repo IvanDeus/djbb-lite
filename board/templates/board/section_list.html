@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+
+{% block title %}Sections{% endblock %}
+
+{% block content %}
+  <h2>Sections</h2>
+  <p><a href="{% url 'section_create' %}">new section</a> &middot; <a href="{% url 'member_list' %}">members</a> &middot; <a href="/admin/">admin</a></p>
+
+  <table>
+    <tr><th>#</th><th>Name</th><th>Posts</th><th></th></tr>
+    {% for section in sections %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ section.name }}</td>
+        <td>{{ section.post_count }}</td>
+        <td>
+          <div class="actions" style="margin-top:0">
+            <form method="post" action="{% url 'section_move' section.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="direction" value="up">
+              <button type="submit"{% if forloop.first %} disabled{% endif %}>up</button>
+            </form>
+            <form method="post" action="{% url 'section_move' section.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="direction" value="down">
+              <button type="submit"{% if forloop.last %} disabled{% endif %}>down</button>
+            </form>
+            <a href="{% url 'section_update' section.pk %}">edit</a>
+            <form method="post" action="{% url 'section_delete' section.pk %}" onsubmit="return confirm('Delete this section? Its posts will stay on the board without a section.')">
+              {% csrf_token %}
+              <button type="submit">delete</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="4">No sections yet.</td></tr>
+    {% endfor %}
+  </table>
+{% endblock %}
